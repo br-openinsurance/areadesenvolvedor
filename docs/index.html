@@ -161,8 +161,8 @@
 
   <body>
     <!-- Duas arquiteturas convivendo lado a lado, selecionadas via ?ui= na URL:
-         - "legacy" (padrao, hoje em PRD): consome docs/config/apis.json.
-         - "fases": nova arquitetura fase-based, consome docs/config/apis_fases.json.
+         - "fases" (padrao): consome docs/config/apis_fases.json e todas as versoes.
+         - "legacy": consome docs/config/apis.json.
          Ambas ficam presentes no DOM; a nao selecionada e removida antes de
          inicializar para evitar ids duplicados e chamadas de fetch desnecessarias. -->
 
@@ -194,7 +194,7 @@
       function getArchFromQuery() {
         const params = new URLSearchParams(window.location.search);
         const value = params.get("ui");
-        return value === "fases" ? "fases" : "legacy";
+        return value === "legacy" ? "legacy" : "fases";
       }
 
       function forceLightMode() {
@@ -317,16 +317,40 @@
           selectEl.disabled = urls.length === 0;
         }
 
-        function getSpecByStage(urls, group, stage, fase) {
-          const match = urls.find((spec) => {
-            if (getSpecGroup(spec) !== group.toLowerCase()) return false;
+        function compareSpecVersions(a, b) {
+          return String(b.version || "").localeCompare(
+            String(a.version || ""),
+            undefined,
+            { numeric: true, sensitivity: "base" },
+          );
+        }
+
+        function getLatestSpec(urls, group, fase) {
+          const candidates = urls.filter((spec) => {
+            if (group && getSpecGroup(spec) !== group.toLowerCase()) return false;
             if (fase && String(spec.fase || "").toLowerCase() !== fase.toLowerCase()) {
               return false;
             }
-            return String(spec.stage || "").toLowerCase() === stage.toLowerCase();
+            return true;
           });
 
-          return match ? normalizeSpecUrl(match.url) : null;
+          candidates.sort(compareSpecVersions);
+          return candidates.length ? candidates[0] : null;
+        }
+
+        function getDefaultSpec(urls, group, fase) {
+          const candidates = urls.filter((spec) => {
+            if (group && getSpecGroup(spec) !== group.toLowerCase()) return false;
+            if (fase && String(spec.fase || "").toLowerCase() !== fase.toLowerCase()) {
+              return false;
+            }
+            return true;
+          });
+
+          const current = candidates.find(
+            (spec) => String(spec.stage || "").toLowerCase() === "current",
+          );
+          return current || getLatestSpec(candidates, null, null);
         }
 
         function getInitialSpecUrl(urls) {
@@ -334,11 +358,10 @@
           if (directUrl) return { url: directUrl, pin: true };
 
           const group = getQueryParam("group");
-          const stageParam = getQueryParam("stage");
-          if (group && stageParam) {
+          if (group) {
             const fase = getQueryParam("fase");
-            const resolved = getSpecByStage(urls, group, stageParam, fase);
-            if (resolved) return { url: resolved, pin: false };
+            const defaultSpec = getDefaultSpec(urls, group, fase);
+            if (defaultSpec) return { url: normalizeSpecUrl(defaultSpec.url), pin: false };
           }
 
           const primaryName = getQueryParam("primaryName");
@@ -347,9 +370,14 @@
             if (found) return { url: normalizeSpecUrl(found.url), pin: true };
           }
 
-          return urls.length
-            ? { url: normalizeSpecUrl(urls[0].url), pin: true }
-            : null;
+          if (!urls.length) return null;
+
+          const firstGroup = getSpecGroup(urls[0]);
+          const firstFase = urls[0].fase;
+          const defaultSpec = getDefaultSpec(urls, firstGroup, firstFase);
+          return defaultSpec
+            ? { url: normalizeSpecUrl(defaultSpec.url), pin: true }
+            : { url: normalizeSpecUrl(urls[0].url), pin: true };
         }
 
         function selectOptionByUrl(url) {
@@ -403,21 +431,16 @@
           };
 
           return [...items].sort((a, b) => {
+            const versionOrder = compareSpecVersions(a, b);
+            if (versionOrder !== 0) return versionOrder;
+
             const stageA = stageOrder[a.stage] || 99;
             const stageB = stageOrder[b.stage] || 99;
 
             if (stageA !== stageB) {
               return stageA - stageB;
             }
-
-            return String(b.version || "").localeCompare(
-              String(a.version || ""),
-              undefined,
-              {
-                numeric: true,
-                sensitivity: "base",
-              },
-            );
+            return 0;
           });
         }
 
